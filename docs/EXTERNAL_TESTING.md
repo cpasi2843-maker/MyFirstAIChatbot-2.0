@@ -2,7 +2,7 @@
 
 Welcome! Thank you for helping test **MyFirstAIChatbot 2.0** on staging.
 
-> **Privacy & Safety Note:** Please do **not** share passwords, API keys, bank details, or sensitive personal information in any test chat or feedback form. Staging chats are visible on the shared test instance.
+> **Privacy & Safety Note:** Please do **not** share passwords, API keys, bank details, or sensitive personal information in any test chat or feedback form. Conversations are stored privately in **your own browser's `localStorage`** and are never shared with other visitors.
 
 ---
 

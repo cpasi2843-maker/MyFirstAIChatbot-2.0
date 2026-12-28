@@ -10,7 +10,7 @@ An original, voice-enabled AI assistant web application built with **Node.js**, 
 - **Text-to-Speech (TTS)** — Browser `speechSynthesis` with sentence chunking for long replies, `All`/`EN`/`HI` voice filter, `Listen` / `Pause` / `Resume` / `Stop`, and active-response glow
 - **Date & Time Intelligence** — Fresh live system clock injected per Gemini request (`Asia/Kolkata` default + browser timezone) with verified Yesterday/Today/Tomorrow/Next-Week anchors and `GET /api/time`
 - **4 Gemini Models + 4 Personality Modes** — `gemini-helium`, `gemini-3.5-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`; **Buddy**, **Architect**, **Coach**, and **Concise** modes
-- **Full Chat Workspace** — SSE real-time streaming, Stop, Regenerate, Edit & Resend, Retry deduplication, `?chat=<id>` reload restore, Pin/Unpin, Search, Inline Rename, Delete modal, Clear all history, `.md`/`.json` Export, GFM tables, offline syntax highlighting, Wrap/Save/Copy
+- **Full Private Chat Workspace** — Isolated per-browser `localStorage` history (zero shared server storage), SSE real-time streaming, Stop, Regenerate, Edit & Resend, Retry deduplication, `?chat=<id>` reload restore, Pin/Unpin, Search, Inline Rename, Delete modal, Clear all history, client-side `.md`/`.json` Export, GFM tables, offline syntax highlighting, Wrap/Save/Copy
 - **Production & Security Hardened** — Server-only `GEMINI_API_KEY`, exact-string + regex secret redaction, strict CSP, HSTS (on HTTPS prod), `Permissions-Policy`, same-origin `403` guard, rate limiting, `90s` upstream timeout, graceful shutdown, and zero `npm audit` vulnerabilities
 
 ## Quick Start (Local Development)
@@ -54,15 +54,11 @@ Open **http://127.0.0.1:3000**.
 | `Enter` | Send message (`Shift+Enter` for newline) |
 | `Escape` | Stop recording / close popover, modal, or drawer |
 
-## API Endpoints
+## API Endpoints (Strictly Stateless)
 
-- `GET /api/health` — Readiness check, model/mode catalog, boolean `apiKeyConfigured` (never exposes keys)
+- `GET /api/health` — Readiness check (`storageMode: "client-local"`), model/mode catalog, boolean `apiKeyConfigured` (never exposes keys)
 - `GET /api/time?tz=Asia/Kolkata` — Live formatted date/time context and relative-date anchors
-- `POST /api/verify` — Live Gemini API connectivity check (rate-limited: `6/min`)
-- `POST /api/transcribe` — Audio transcription via `gemini-transcribe-1` (rate-limited: `15/min`, `16mb` body limit)
-- `GET /api/chats` / `POST /api/chats` / `DELETE /api/chats` — List, create, or clear all conversations
-- `GET /api/chats/:id` / `PATCH /api/chats/:id` / `DELETE /api/chats/:id` — Read, rename/pin, or delete one conversation
-- `GET /api/chats/:id/export?format=md|json` — Export conversation (omits internal interaction IDs)
-- `POST /api/chats/:id/truncate` — Truncate before message ID (used by Edit & resend)
-- `POST /api/chats/:id/regenerate` — Regenerate last assistant reply over SSE (rate-limited: `25/min`)
-- `POST /api/chats/:id/messages` — Stream Gemini response over SSE (supports `retryMessageId`, `mode`, `timezone`, rate-limited: `25/min`)
+- `POST /api/verify` — Live Gemini API connectivity check (rate-limited: `6/min`, `store: false`)
+- `POST /api/transcribe` — Audio transcription via `gemini-transcribe-1` (rate-limited: `15/min`, `store: false`, `16mb` body limit)
+- `POST /api/chat/stream` — Stateless SSE streaming proxy (`store: false`, accepts only the requesting visitor's sanitized local history; rate-limited: `25/min`)
+- `/api/chats*` — Disabled (`404 Not Found`); chat history is stored privately in each visitor's browser `localStorage`

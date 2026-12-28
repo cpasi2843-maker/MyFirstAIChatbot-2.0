@@ -1,3 +1,4 @@
+const CHATS_STORAGE_KEY = "myfirstaichatbot.chats.v1";
 const DEFAULT_MODEL_STORAGE_KEY = "myfirstaichatbot.defaultModel";
 const DEFAULT_MODE_STORAGE_KEY = "myfirstaichatbot.defaultMode";
 const THEME_STORAGE_KEY = "myfirstaichatbot.theme";
@@ -905,16 +906,132 @@ function closeExportPopover() {
   els.exportBtn?.setAttribute("aria-expanded", "false");
 }
 
+function generateLocalId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function readLocalChats() {
+  try {
+    const raw = localStorage.getItem(CHATS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalChats(chats) {
+  try {
+    localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(chats));
+    return true;
+  } catch {
+    showError("Browser storage is full. Please export or delete older chats.");
+    return false;
+  }
+}
+
+function summarizeLocalChat(chat) {
+  const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+  const lastMsg = msgs[msgs.length - 1];
+  return {
+    id: chat.id,
+    title: chat.title || "New Chat",
+    model: chat.model || state.defaultModel,
+    pinned: Boolean(chat.pinned),
+    messageCount: msgs.length,
+    preview: lastMsg ? String(lastMsg.content || "").slice(0, 90).replace(/\s+/g, " ") : "",
+    createdAt: chat.createdAt,
+    updatedAt: chat.updatedAt,
+  };
+}
+
+function buildLocalChatTitle(text) {
+  const cleaned = String(text || "").trim().replace(/\s+/g, " ");
+  if (!cleaned) return "New Chat";
+  return cleaned.length > 48 ? `${cleaned.slice(0, 48).trim()}...` : cleaned;
+}
+
+function sanitizeExportFilename(title) {
+  const base = String(title || "chat")
+    .replace(/[^a-z0-9-_ ]+/gi, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .slice(0, 60);
+  return base || "chat";
+}
+
+function formatLocalChatAsMarkdown(chat) {
+  const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+  const lines = [
+    `# ${chat.title || "Conversation"}`,
+    "",
+    `- **Exported:** ${new Date().toISOString()}`,
+    `- **Model:** ${chat.model || state.defaultModel}`,
+    `- **Messages:** ${msgs.length}`,
+    "",
+    "---",
+    "",
+  ];
+  for (const m of msgs) {
+    const speaker = m.role === "user" ? "User" : `Assistant (${m.model || chat.model || state.defaultModel})`;
+    const ts = m.createdAt ? ` — ${m.createdAt}` : "";
+    lines.push(`### ${speaker}${ts}`, "", m.content || "", "", "---", "");
+  }
+  return lines.join("\n");
+}
+
 function exportActiveChat(format) {
   closeExportPopover();
   if (!state.activeChatId) return;
+  const chat = readLocalChats().find((c) => c.id === state.activeChatId);
+  if (!chat) {
+    showError("Conversation not found in this browser.");
+    return;
+  }
   const safeFormat = format === "json" ? "json" : "md";
+  const baseName = sanitizeExportFilename(chat.title);
+  let content;
+  let mime;
+  if (safeFormat === "json") {
+    mime = "application/json;charset=utf-8";
+    content = JSON.stringify(
+      {
+        id: chat.id,
+        title: chat.title,
+        model: chat.model || state.defaultModel,
+        pinned: Boolean(chat.pinned),
+        createdAt: chat.createdAt,
+        updatedAt: chat.updatedAt,
+        exportedAt: new Date().toISOString(),
+        messages: (chat.messages || []).map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          ...(m.model ? { model: m.model } : {}),
+          createdAt: m.createdAt,
+        })),
+      },
+      null,
+      2
+    );
+  } else {
+    mime = "text/markdown;charset=utf-8";
+    content = formatLocalChatAsMarkdown(chat);
+  }
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.href = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?format=${safeFormat}`;
-  link.rel = "noopener";
+  link.href = url;
+  link.download = `${baseName}.${safeFormat}`;
   document.body.appendChild(link);
   link.click();
   link.remove();
+  URL.revokeObjectURL(url);
   showToast(`Exported chat as .${safeFormat}`, 1800);
 }
 
@@ -2007,42 +2124,40 @@ async function fetchHealth() {
 }
 
 async function loadChats() {
-  try {
-    const res = await fetch("/api/chats");
-    if (!res.ok) throw new Error("Failed to load chats");
-    const data = await res.json();
-    state.chats = Array.isArray(data.chats) ? data.chats : [];
-    renderChatList();
-  } catch (err) {
-    showError(err.message || "Could not load chat history.");
-  }
+  const chats = readLocalChats()
+    .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0))
+    .map(summarizeLocalChat);
+  state.chats = chats;
+  renderChatList();
 }
 
 async function createNewChat({ silent = false } = {}) {
   if (state.isStreaming) stopGeneration();
   hideError();
-  try {
-    const res = await fetch("/api/chats", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: state.selectedModel }),
-    });
-    if (!res.ok) throw new Error("Could not create a new chat.");
-    const data = await res.json();
-    state.activeChatId = data.chat.id;
-    state.activeMessages = [];
-    els.chatTitle.textContent = "New Chat";
-    renderMessages();
-    await loadChats();
-    if (!silent) {
-      closeSidebar();
-      els.messageInput.focus();
-    }
-    return data.chat.id;
-  } catch (err) {
-    showError(err.message || "Failed to start a new chat.");
-    return null;
+  const now = new Date().toISOString();
+  const chat = {
+    id: generateLocalId(),
+    title: "New Chat",
+    model: state.selectedModel,
+    pinned: false,
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const chats = readLocalChats();
+  chats.push(chat);
+  if (!writeLocalChats(chats)) return null;
+
+  state.activeChatId = chat.id;
+  state.activeMessages = [];
+  els.chatTitle.textContent = "New Chat";
+  renderMessages();
+  await loadChats();
+  if (!silent) {
+    closeSidebar();
+    els.messageInput.focus();
   }
+  return chat.id;
 }
 
 function startFreshView() {
@@ -2069,34 +2184,29 @@ async function selectChat(chatId, { silentNotFound = false } = {}) {
   stopVoiceInput({ cancel: true });
   hideError();
   closeModelPopover();
-  try {
-    const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
-    if (!res.ok) {
-      if (res.status === 404 && silentNotFound) {
-        syncActiveChatUrl(null);
-        return false;
-      }
-      throw new Error("Could not load that conversation.");
+
+  const chat = readLocalChats().find((c) => c.id === chatId);
+  if (!chat) {
+    if (silentNotFound) {
+      syncActiveChatUrl(null);
+      return false;
     }
-    const data = await res.json();
-    state.activeChatId = data.chat.id;
-    state.activeMessages = data.chat.messages || [];
-    state.editingMessageId = null;
-    syncActiveChatUrl(data.chat.id);
-    els.chatTitle.textContent = data.chat.title || "New Chat";
-    if (data.chat.model && state.models.some((m) => m.id === data.chat.model)) {
-      state.selectedModel = data.chat.model;
-      updateModelPickerUI();
-    }
-    renderMessages();
-    renderChatList();
-    return true;
-  } catch (err) {
-    if (!silentNotFound) {
-      showError(err.message || "Failed to load conversation.");
-    }
+    showError("That conversation was not found in this browser.");
     return false;
   }
+
+  state.activeChatId = chat.id;
+  state.activeMessages = Array.isArray(chat.messages) ? [...chat.messages] : [];
+  state.editingMessageId = null;
+  syncActiveChatUrl(chat.id);
+  els.chatTitle.textContent = chat.title || "New Chat";
+  if (chat.model && state.models.some((m) => m.id === chat.model)) {
+    state.selectedModel = chat.model;
+    updateModelPickerUI();
+  }
+  renderMessages();
+  renderChatList();
+  return true;
 }
 
 function startInlineRename(chatId) {
@@ -2105,51 +2215,42 @@ function startInlineRename(chatId) {
 }
 
 async function commitRenameChat(chatId, trimmed) {
-  try {
-    const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: trimmed }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || "Rename failed.");
-    }
-    if (state.activeChatId === chatId) {
-      els.chatTitle.textContent = trimmed;
-    }
-    showToast("Chat renamed.");
-    await loadChats();
-  } catch (err) {
-    showError(err.message);
+  const chats = readLocalChats();
+  const chat = chats.find((c) => c.id === chatId);
+  if (!chat) {
+    showError("Chat not found.");
     renderChatList();
+    return;
   }
+  chat.title = trimmed;
+  chat.updatedAt = new Date().toISOString();
+  if (!writeLocalChats(chats)) return;
+  if (state.activeChatId === chatId) {
+    els.chatTitle.textContent = trimmed;
+  }
+  showToast("Chat renamed.");
+  await loadChats();
 }
 
 async function togglePinChat(chat) {
-  try {
-    const nextPinned = !chat.pinned;
-    const res = await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pinned: nextPinned }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || "Could not update pin state.");
-    }
-    showToast(nextPinned ? "Chat pinned." : "Chat unpinned.", 1500);
-    await loadChats();
-  } catch (err) {
-    showError(err.message);
+  const chats = readLocalChats();
+  const target = chats.find((c) => c.id === chat.id);
+  if (!target) {
+    showError("Chat not found.");
+    return;
   }
+  const nextPinned = !Boolean(target.pinned);
+  target.pinned = nextPinned;
+  if (!writeLocalChats(chats)) return;
+  showToast(nextPinned ? "Chat pinned." : "Chat unpinned.", 1500);
+  await loadChats();
 }
 
 function openDeleteModal(chat) {
   state.pendingDeleteChatId = chat.id;
   state.pendingClearAll = false;
   els.confirmModalTitle.textContent = "Delete conversation?";
-  els.confirmModalDesc.textContent = `Permanently delete "${chat.title}"? This action cannot be undone.`;
+  els.confirmModalDesc.textContent = `Permanently delete "${chat.title}" from this browser? This action cannot be undone.`;
   els.confirmDeleteBtn.textContent = "Delete";
   els.confirmModal.hidden = false;
   els.confirmDeleteBtn.focus();
@@ -2159,7 +2260,7 @@ function openClearAllModal() {
   state.pendingDeleteChatId = null;
   state.pendingClearAll = true;
   els.confirmModalTitle.textContent = "Clear all conversations?";
-  els.confirmModalDesc.textContent = `Permanently delete all ${state.chats.length} saved chat(s)? This cannot be undone.`;
+  els.confirmModalDesc.textContent = `Permanently delete all ${state.chats.length} saved chat(s) from this browser? This cannot be undone.`;
   els.confirmDeleteBtn.textContent = "Clear all";
   els.confirmModal.hidden = false;
   els.confirmDeleteBtn.focus();
@@ -2177,32 +2278,38 @@ async function confirmDeleteChat() {
   closeDeleteModal();
 
   if (clearAll) {
-    try {
-      const res = await fetch("/api/chats", { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to clear history.");
-      startFreshView();
-      showToast("All conversations cleared.");
-      await loadChats();
-    } catch (err) {
-      showError(err.message);
-    }
+    writeLocalChats([]);
+    startFreshView();
+    showToast("All conversations cleared.");
+    await loadChats();
     return;
   }
 
   if (!chatId) return;
-  try {
-    const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error("Delete failed.");
-    if (state.activeChatId === chatId) {
-      startFreshView();
-    }
-    showToast("Conversation deleted.");
-    await loadChats();
-  } catch (err) {
-    showError(err.message);
+  const chats = readLocalChats();
+  const next = chats.filter((c) => c.id !== chatId);
+  writeLocalChats(next);
+  if (state.activeChatId === chatId) {
+    startFreshView();
   }
+  showToast("Conversation deleted.");
+  await loadChats();
+}
+
+function persistLocalChatMessages(chatId, { title, model, messages }) {
+  const chats = readLocalChats();
+  const chat = chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  if (title) chat.title = title;
+  if (model) chat.model = model;
+  chat.messages = messages;
+  chat.updatedAt = new Date().toISOString();
+  writeLocalChats(chats);
+}
+
+function deleteLocalChatSilently(chatId) {
+  const next = readLocalChats().filter((c) => c.id !== chatId);
+  writeLocalChats(next);
 }
 
 async function testApiConnection() {
@@ -2295,12 +2402,11 @@ async function consumeSseStream({ url, body, assistantBubble, streamingMsg, onMe
         assistantBubble.classList.add("streaming-cursor");
         scrollToBottom(false);
       } else if (eventType === "done") {
-        if (payload.title) els.chatTitle.textContent = payload.title;
-        if (payload.assistantMessage) {
-          streamingMsg.id = payload.assistantMessage.id;
-          streamingMsg.content = payload.assistantMessage.content || streamingMsg.content;
-          streamingMsg.createdAt = payload.assistantMessage.createdAt;
-          streamingMsg.model = payload.assistantMessage.model || streamingMsg.model;
+        if (typeof payload.content === "string" && payload.content) {
+          streamingMsg.content = payload.content;
+        }
+        if (payload.model) {
+          streamingMsg.model = payload.model;
         }
       } else if (eventType === "error") {
         streamError = new Error(payload.message || "Streaming error occurred.");
@@ -2317,24 +2423,19 @@ async function editAndResendMessage(messageId, rawNewText) {
   stopSpeech();
   state.editingMessageId = null;
 
-  try {
-    const res = await fetch(`/api/chats/${encodeURIComponent(state.activeChatId)}/truncate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messageId }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || "Could not edit message.");
-    }
-    const data = await res.json();
-    state.activeMessages = data.chat.messages || [];
+  const idx = state.activeMessages.findIndex((m) => m.id === messageId);
+  if (idx === -1) {
+    showError("Message not found in this conversation.");
     renderMessages();
-    await sendMessage(newText);
-  } catch (err) {
-    showError(err.message || "Failed to edit and resend message.");
-    renderMessages();
+    return;
   }
+  state.activeMessages = state.activeMessages.slice(0, idx);
+  persistLocalChatMessages(state.activeChatId, {
+    model: state.selectedModel,
+    messages: state.activeMessages,
+  });
+  renderMessages();
+  await sendMessage(newText);
 }
 
 async function regenerateLastResponse() {
@@ -2342,7 +2443,6 @@ async function regenerateLastResponse() {
   stopSpeech();
   const chatId = state.activeChatId;
 
-  // Remove trailing assistant message from UI state
   if (
     state.activeMessages.length > 0 &&
     state.activeMessages[state.activeMessages.length - 1].role === "assistant"
@@ -2352,10 +2452,21 @@ async function regenerateLastResponse() {
   const lastUser = state.activeMessages[state.activeMessages.length - 1];
   if (!lastUser || lastUser.role !== "user") return;
 
+  const history = state.activeMessages.slice(0, -1).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  persistLocalChatMessages(chatId, {
+    model: state.selectedModel,
+    messages: state.activeMessages,
+  });
+
   hideError();
   renderMessages();
 
   const streamingMsg = {
+    id: generateLocalId(),
     role: "assistant",
     content: "",
     model: state.selectedModel,
@@ -2383,15 +2494,27 @@ async function regenerateLastResponse() {
 
   try {
     await consumeSseStream({
-      url: `/api/chats/${encodeURIComponent(chatId)}/regenerate`,
-      body: { model: state.selectedModel, mode: state.selectedMode, timezone: getClientTimezone() },
+      url: "/api/chat/stream",
+      body: {
+        message: lastUser.content,
+        history,
+        model: state.selectedModel,
+        mode: state.selectedMode,
+        timezone: getClientTimezone(),
+      },
       assistantBubble,
       streamingMsg,
       onFirstDelta: () => {
         firstDeltaReceived = true;
       },
     });
-    state.activeMessages.push(streamingMsg);
+    if (streamingMsg.content) {
+      state.activeMessages.push(streamingMsg);
+      persistLocalChatMessages(chatId, {
+        model: state.selectedModel,
+        messages: state.activeMessages,
+      });
+    }
     state.isStreaming = false;
     state.abortController = null;
     renderMessages();
@@ -2400,7 +2523,13 @@ async function regenerateLastResponse() {
     state.isStreaming = false;
     state.abortController = null;
     if (err.name === "AbortError") {
-      if (streamingMsg.content) state.activeMessages.push(streamingMsg);
+      if (streamingMsg.content) {
+        state.activeMessages.push(streamingMsg);
+        persistLocalChatMessages(chatId, {
+          model: state.selectedModel,
+          messages: state.activeMessages,
+        });
+      }
       renderMessages();
       await loadChats();
     } else {
@@ -2442,20 +2571,50 @@ async function sendMessage(rawText, { retryMessageId = null } = {}) {
     syncActiveChatUrl(chatId);
   }
 
+  const isRetryOfLastUser =
+    Boolean(retryMessageId) &&
+    state.activeMessages.length > 0 &&
+    state.activeMessages[state.activeMessages.length - 1].role === "user" &&
+    state.activeMessages[state.activeMessages.length - 1].id === retryMessageId;
+
+  const history = (isRetryOfLastUser ? state.activeMessages.slice(0, -1) : state.activeMessages).map(
+    (m) => ({ role: m.role, content: m.content })
+  );
+
   if (els.welcomeScreen && els.welcomeScreen.parentNode) {
     els.welcomeScreen.remove();
   }
 
   let userRow = null;
-  let tempUserMsg = null;
-  if (!retryMessageId) {
-    tempUserMsg = { role: "user", content: text, createdAt: new Date().toISOString() };
-    state.activeMessages.push(tempUserMsg);
-    userRow = createMessageElement(tempUserMsg).row;
+  let savedUserMessageId = retryMessageId;
+  let chatTitle = els.chatTitle.textContent;
+  const isFirstMessage = history.length === 0;
+  if (isFirstMessage) {
+    chatTitle = buildLocalChatTitle(text);
+    els.chatTitle.textContent = chatTitle;
+  }
+
+  if (!isRetryOfLastUser) {
+    const userMsg = {
+      id: generateLocalId(),
+      role: "user",
+      content: text,
+      createdAt: new Date().toISOString(),
+    };
+    savedUserMessageId = userMsg.id;
+    state.activeMessages.push(userMsg);
+    userRow = createMessageElement(userMsg).row;
     els.messagesInner.appendChild(userRow);
   }
 
+  persistLocalChatMessages(chatId, {
+    title: chatTitle,
+    model: state.selectedModel,
+    messages: state.activeMessages,
+  });
+
   const streamingMsg = {
+    id: generateLocalId(),
     role: "assistant",
     content: "",
     model: state.selectedModel,
@@ -2481,33 +2640,31 @@ async function sendMessage(rawText, { retryMessageId = null } = {}) {
   state.abortController = new AbortController();
   updateSendState();
 
-  let savedUserMessageId = retryMessageId;
-
   try {
     await consumeSseStream({
-      url: `/api/chats/${encodeURIComponent(chatId)}/messages`,
+      url: "/api/chat/stream",
       body: {
-        content: text,
+        message: text,
+        history,
         model: state.selectedModel,
         mode: state.selectedMode,
         timezone: getClientTimezone(),
-        ...(retryMessageId ? { retryMessageId } : {}),
       },
       assistantBubble,
       streamingMsg,
-      onMeta: (payload) => {
-        if (payload.title) els.chatTitle.textContent = payload.title;
-        if (payload.userMessage?.id) {
-          savedUserMessageId = payload.userMessage.id;
-          if (tempUserMsg) tempUserMsg.id = payload.userMessage.id;
-        }
-      },
       onFirstDelta: () => {
         firstDeltaReceived = true;
       },
     });
 
-    state.activeMessages.push(streamingMsg);
+    if (streamingMsg.content) {
+      state.activeMessages.push(streamingMsg);
+      persistLocalChatMessages(chatId, {
+        title: chatTitle,
+        model: state.selectedModel,
+        messages: state.activeMessages,
+      });
+    }
     state.isStreaming = false;
     state.abortController = null;
     renderMessages();
@@ -2519,16 +2676,29 @@ async function sendMessage(rawText, { retryMessageId = null } = {}) {
       if (userRow) {
         userRow.remove();
         state.activeMessages.pop();
+        persistLocalChatMessages(chatId, {
+          title: chatTitle,
+          model: state.selectedModel,
+          messages: state.activeMessages,
+        });
       }
       if (createdJustNow) {
-        await fetch(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" }).catch(() => {});
+        deleteLocalChatSilently(chatId);
         state.activeChatId = null;
         syncActiveChatUrl(null);
+        await loadChats();
       }
       if (state.activeMessages.length === 0) renderMessages();
       showError(err.message || "Failed to send message.", text, null);
     } else if (err.name === "AbortError") {
-      if (streamingMsg.content) state.activeMessages.push(streamingMsg);
+      if (streamingMsg.content) {
+        state.activeMessages.push(streamingMsg);
+        persistLocalChatMessages(chatId, {
+          title: chatTitle,
+          model: state.selectedModel,
+          messages: state.activeMessages,
+        });
+      }
       renderMessages();
       await loadChats();
     } else {

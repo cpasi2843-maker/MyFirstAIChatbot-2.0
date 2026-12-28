@@ -1,8 +1,5 @@
 import express from "express";
 import { GoogleGenAI } from "@google/genai";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,10 +9,6 @@ const __dirname = path.dirname(__filename);
 const isProduction = process.env.NODE_ENV === "production";
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || (isProduction ? "0.0.0.0" : "127.0.0.1");
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, "data");
-const CHATS_FILE = path.join(DATA_DIR, "chats.json");
 
 const MODEL_CATALOG = [
   {
@@ -57,7 +50,6 @@ const MODEL_CATALOG = [
 ];
 
 const ALLOWED_MODELS = new Map(MODEL_CATALOG.map((m) => [m.id, m]));
-
 const DEFAULT_MODEL = ALLOWED_MODELS.has(process.env.GEMINI_MODEL)
   ? process.env.GEMINI_MODEL
   : "gemini-helium";
@@ -106,6 +98,14 @@ const BASE_SYSTEM_INSTRUCTION =
   "You are MyFirstAIChatbot 2.0, an original, intelligent, and reliable AI assistant. " +
   "Format responses clearly using Markdown when appropriate (headings, bullet lists, tables, and fenced code blocks with language tags).";
 
+const MAX_MESSAGE_LENGTH = 16000;
+const MAX_HISTORY_TURNS = 20;
+const MAX_HISTORY_ITEM_LENGTH = 8000;
+const MAX_TOTAL_HISTORY_LENGTH = 32000;
+
+// ---------------------------------------------------------------------------
+// Live Date & Time Intelligence (authoritative per-request system clock)
+// ---------------------------------------------------------------------------
 function resolveSafeTimezone(tz) {
   const candidate = typeof tz === "string" && tz.trim().length > 0 ? tz.trim() : DEFAULT_TIMEZONE;
   try {
@@ -169,15 +169,12 @@ function buildDateTimeContext(nowDate = new Date(), requestedTimeZone = DEFAULT_
 
   const time24 = `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}:${String(p.second).padStart(2, "0")}`;
 
-  // Anchor calendar arithmetic to UTC noon of the user's LOCAL calendar date (immune to DST & midnight drift)
   const localTodayUtcNoon = new Date(Date.UTC(p.year, p.month - 1, p.day, 12, 0, 0));
   const addDays = (days) => new Date(localTodayUtcNoon.getTime() + days * 86_400_000);
 
   const yesterday = addDays(-1);
   const tomorrow = addDays(1);
   const nextWeek = addDays(7);
-
-  // Also include the upcoming New Year date so queries like "1 January 2027" have an exact verified anchor
   const jan1NextYear = new Date(Date.UTC(p.year + 1, 0, 1, 12, 0, 0));
 
   const tzLabel =
@@ -221,9 +218,6 @@ function buildSystemInstruction(timeZone, nowDate = new Date(), modeId = DEFAULT
     `Rules: Never guess or invent today's date, day, or current time. Always answer date/time/relative-date questions (today, tomorrow, yesterday, next week, upcoming dates) using the live clock above and exact Gregorian calendar arithmetic.`
   );
 }
-
-const MAX_MESSAGE_LENGTH = 16000;
-const CHAT_ID_PATTERN = /^[a-f0-9-]{8,64}$/i;
 
 // ---------------------------------------------------------------------------
 // Gemini Client (strictly reads process.env.GEMINI_API_KEY; never exposes it)
@@ -303,8 +297,6 @@ function redactSecrets(text) {
 function classifyGeminiError(err) {
   const rawMessage = String(err?.message || "Unexpected Gemini API error.");
   const status = Number(err?.status || err?.statusCode || 0);
-
-  // Never leak accidental secret fragments
   const safeMessage = redactSecrets(rawMessage);
 
   if (err?.code === "API_KEY_MISSING") {
@@ -353,86 +345,39 @@ function classifyGeminiError(err) {
 }
 
 // ---------------------------------------------------------------------------
-// Persistent JSON chat store (atomic writes inside ./data/chats.json)
+// Stateless request helpers (NO visitor conversation history stored on server)
 // ---------------------------------------------------------------------------
-let storeQueue = Promise.resolve();
-
-async function ensureStore() {
-  await fsp.mkdir(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(CHATS_FILE)) {
-    await fsp.writeFile(CHATS_FILE, JSON.stringify({ chats: [] }, null, 2), "utf8");
+function sanitizeClientHistory(rawHistory) {
+  if (!Array.isArray(rawHistory)) return [];
+  const valid = [];
+  for (const item of rawHistory.slice(-MAX_HISTORY_TURNS)) {
+    if (!item || (item.role !== "user" && item.role !== "assistant")) continue;
+    if (typeof item.content !== "string") continue;
+    const trimmed = item.content.trim();
+    if (!trimmed) continue;
+    valid.push({
+      role: item.role,
+      content: trimmed.slice(0, MAX_HISTORY_ITEM_LENGTH),
+    });
   }
-}
-
-async function readStore() {
-  await ensureStore();
-  try {
-    const raw = await fsp.readFile(CHATS_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed?.chats) ? parsed : { chats: [] };
-  } catch {
-    return { chats: [] };
+  // Enforce total character budget from newest backward
+  const kept = [];
+  let total = 0;
+  for (let i = valid.length - 1; i >= 0; i -= 1) {
+    const len = valid[i].content.length;
+    if (total + len > MAX_TOTAL_HISTORY_LENGTH) break;
+    kept.unshift(valid[i]);
+    total += len;
   }
+  return kept;
 }
 
-async function writeStore(data) {
-  await ensureStore();
-  const tmpPath = `${CHATS_FILE}.${process.pid}.${Date.now()}.tmp`;
-  await fsp.writeFile(tmpPath, JSON.stringify(data, null, 2), "utf8");
-  await fsp.rename(tmpPath, CHATS_FILE);
-}
-
-function mutateStore(fn) {
-  const run = storeQueue.then(async () => {
-    const store = await readStore();
-    const result = await fn(store);
-    await writeStore(store);
-    return result;
-  });
-  storeQueue = run.catch(() => {});
-  return run;
-}
-
-function summarizeChat(chat) {
-  const lastMsg = chat.messages[chat.messages.length - 1];
-  return {
-    id: chat.id,
-    title: chat.title,
-    model: chat.model || DEFAULT_MODEL,
-    pinned: Boolean(chat.pinned),
-    messageCount: chat.messages.length,
-    preview: lastMsg ? lastMsg.content.slice(0, 90).replace(/\s+/g, " ") : "",
-    createdAt: chat.createdAt,
-    updatedAt: chat.updatedAt,
-  };
-}
-
-function sanitizeFilename(title) {
-  const base = String(title || "chat")
-    .replace(/[^a-z0-9-_ ]+/gi, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .slice(0, 60);
-  return base || "chat";
-}
-
-function formatChatAsMarkdown(chat) {
-  const lines = [
-    `# ${chat.title || "Conversation"}`,
-    "",
-    `- **Exported:** ${new Date().toISOString()}`,
-    `- **Model:** ${chat.model || DEFAULT_MODEL}`,
-    `- **Messages:** ${chat.messages.length}`,
-    "",
-    "---",
-    "",
-  ];
-  for (const m of chat.messages) {
-    const speaker = m.role === "user" ? "User" : `Assistant (${m.model || chat.model || DEFAULT_MODEL})`;
-    const ts = m.createdAt ? ` — ${m.createdAt}` : "";
-    lines.push(`### ${speaker}${ts}`, "", m.content, "", "---", "");
-  }
-  return lines.join("\n");
+function formatConversationPrompt(history, latestUserText) {
+  if (!history || history.length === 0) return latestUserText;
+  const transcript = history
+    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+    .join("\n\n");
+  return `Previous conversation context (for this visitor only):\n${transcript}\n\nUser: ${latestUserText}`;
 }
 
 function createRateLimiter({ maxRequests, windowMs, message }) {
@@ -479,28 +424,13 @@ const transcribeLimiter = createRateLimiter({
   message: "Too many voice transcription requests. Please wait a moment and try again.",
 });
 
-function buildTitleFromMessage(text) {
-  const cleaned = text.trim().replace(/\s+/g, " ");
-  if (!cleaned) return "New Chat";
-  return cleaned.length > 48 ? `${cleaned.slice(0, 48).trim()}...` : cleaned;
-}
-
-function formatFallbackContext(messages, latestUserText) {
-  const recent = messages.slice(-10);
-  if (recent.length === 0) return latestUserText;
-  const transcript = recent
-    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
-    .join("\n\n");
-  return `Previous conversation context:\n${transcript}\n\nUser: ${latestUserText}`;
-}
-
 function writeSse(res, event, payload) {
   if (res.writableEnded || res.destroyed) return;
   res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
 
 // ---------------------------------------------------------------------------
-// Express app
+// Express app (strictly stateless — zero shared visitor chat storage)
 // ---------------------------------------------------------------------------
 const app = express();
 app.disable("x-powered-by");
@@ -574,6 +504,7 @@ app.post(
       const aiBeta = getGeminiBetaClient();
       const interaction = await aiBeta.interactions.create({
         model: "gemini-transcribe-1",
+        store: false,
         input: [
           {
             type: "audio",
@@ -622,6 +553,7 @@ app.get("/api/health", (req, res) => {
   res.json({
     ok: true,
     app: "MyFirstAIChatbot 2.0",
+    storageMode: "client-local",
     apiKeyConfigured: hasApiKey(),
     defaultModel: DEFAULT_MODEL,
     defaultMode: DEFAULT_MODE,
@@ -654,6 +586,7 @@ app.post("/api/verify", verifyLimiter, async (req, res) => {
     const ai = getGeminiClient();
     const interaction = await ai.interactions.create({
       model: DEFAULT_MODEL,
+      store: false,
       input: "Reply with exactly: OK",
       system_instruction: "Respond concisely with OK.",
       ...(DEFAULT_MODEL === "gemini-helium"
@@ -672,195 +605,36 @@ app.post("/api/verify", verifyLimiter, async (req, res) => {
   }
 });
 
-app.get("/api/chats", async (req, res) => {
-  const store = await readStore();
-  const chats = [...store.chats]
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-    .map(summarizeChat);
-  res.json({ chats });
-});
+// Stateless SSE streaming endpoint — receives only this visitor's local history
+// and never stores, caches, or logs visitor conversations on the server.
+app.post("/api/chat/stream", chatStreamLimiter, async (req, res) => {
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (!message) {
+    return res.status(400).json({ error: "Message content cannot be empty." });
+  }
+  if (message.length > MAX_MESSAGE_LENGTH) {
+    return res.status(400).json({
+      error: `Message is too long (maximum ${MAX_MESSAGE_LENGTH} characters).`,
+    });
+  }
 
-app.post("/api/chats", async (req, res) => {
+  let ai;
+  try {
+    ai = getGeminiClient();
+  } catch (err) {
+    const info = classifyGeminiError(err);
+    return res.status(info.status).json({ error: info.message, code: info.code });
+  }
+
   const requestedModel = req.body?.model;
   const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
-  const now = new Date().toISOString();
-  const chat = {
-    id: crypto.randomUUID(),
-    title: "New Chat",
-    model,
-    pinned: false,
-    lastInteractionId: null,
-    messages: [],
-    createdAt: now,
-    updatedAt: now,
-  };
-  await mutateStore((store) => {
-    store.chats.push(chat);
-  });
-  res.status(201).json({ chat });
-});
+  const modelMeta = ALLOWED_MODELS.get(model);
+  const requestedMode = req.body?.mode;
+  const mode = ALLOWED_MODES.has(requestedMode) ? requestedMode : DEFAULT_MODE;
+  const history = sanitizeClientHistory(req.body?.history);
+  const promptInput = formatConversationPrompt(history, message);
+  const dynamicInstruction = buildSystemInstruction(req.body?.timezone, new Date(), mode);
 
-app.delete("/api/chats", async (req, res) => {
-  const removed = await mutateStore((store) => {
-    const count = store.chats.length;
-    store.chats = [];
-    return count;
-  });
-  res.json({ ok: true, deletedCount: removed });
-});
-
-app.get("/api/chats/:id", async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-  const store = await readStore();
-  const chat = store.chats.find((c) => c.id === id);
-  if (!chat) {
-    return res.status(404).json({ error: "Chat not found." });
-  }
-  res.json({
-    chat: {
-      ...chat,
-      pinned: Boolean(chat.pinned),
-    },
-  });
-});
-
-app.get("/api/chats/:id/export", async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-  const format = String(req.query?.format || "md").toLowerCase();
-  if (format !== "md" && format !== "json") {
-    return res.status(400).json({ error: "Format must be 'md' or 'json'." });
-  }
-  const store = await readStore();
-  const chat = store.chats.find((c) => c.id === id);
-  if (!chat) {
-    return res.status(404).json({ error: "Chat not found." });
-  }
-
-  const baseName = sanitizeFilename(chat.title);
-  if (format === "json") {
-    const safeExport = {
-      id: chat.id,
-      title: chat.title,
-      model: chat.model || DEFAULT_MODEL,
-      pinned: Boolean(chat.pinned),
-      createdAt: chat.createdAt,
-      updatedAt: chat.updatedAt,
-      exportedAt: new Date().toISOString(),
-      messages: chat.messages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        content: m.content,
-        ...(m.model ? { model: m.model } : {}),
-        createdAt: m.createdAt,
-      })),
-    };
-    res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${baseName}.json"`);
-    return res.send(JSON.stringify(safeExport, null, 2));
-  }
-
-  res.setHeader("Content-Type", "text/markdown; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="${baseName}.md"`);
-  return res.send(formatChatAsMarkdown(chat));
-});
-
-app.patch("/api/chats/:id", async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-  const hasTitle = Object.prototype.hasOwnProperty.call(req.body || {}, "title");
-  const hasPinned = Object.prototype.hasOwnProperty.call(req.body || {}, "pinned");
-  if (!hasTitle && !hasPinned) {
-    return res.status(400).json({ error: "Provide 'title' or 'pinned' to update." });
-  }
-
-  let nextTitle;
-  if (hasTitle) {
-    nextTitle = typeof req.body.title === "string" ? req.body.title.trim() : "";
-    if (!nextTitle || nextTitle.length > 100) {
-      return res.status(400).json({ error: "Title must be between 1 and 100 characters." });
-    }
-  }
-  if (hasPinned && typeof req.body.pinned !== "boolean") {
-    return res.status(400).json({ error: "'pinned' must be a boolean." });
-  }
-
-  const updated = await mutateStore((store) => {
-    const chat = store.chats.find((c) => c.id === id);
-    if (!chat) return null;
-    if (hasTitle) {
-      chat.title = nextTitle;
-      chat.updatedAt = new Date().toISOString();
-    }
-    if (hasPinned) {
-      chat.pinned = req.body.pinned;
-    }
-    return summarizeChat(chat);
-  });
-  if (!updated) {
-    return res.status(404).json({ error: "Chat not found." });
-  }
-  res.json({ chat: updated });
-});
-
-app.delete("/api/chats/:id", async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-  const deleted = await mutateStore((store) => {
-    const idx = store.chats.findIndex((c) => c.id === id);
-    if (idx === -1) return false;
-    store.chats.splice(idx, 1);
-    return true;
-  });
-  if (!deleted) {
-    return res.status(404).json({ error: "Chat not found." });
-  }
-  res.json({ ok: true });
-});
-
-// Truncate conversation from a specific message (used by Edit & resend)
-app.post("/api/chats/:id/truncate", async (req, res) => {
-  const { id } = req.params;
-  const messageId = typeof req.body?.messageId === "string" ? req.body.messageId : "";
-  if (!CHAT_ID_PATTERN.test(id) || !CHAT_ID_PATTERN.test(messageId)) {
-    return res.status(400).json({ error: "Invalid chat or message ID." });
-  }
-  const updated = await mutateStore((store) => {
-    const chat = store.chats.find((c) => c.id === id);
-    if (!chat) return null;
-    const idx = chat.messages.findIndex((m) => m.id === messageId);
-    if (idx === -1) return "MESSAGE_NOT_FOUND";
-    chat.messages = chat.messages.slice(0, idx);
-    chat.lastInteractionId = null;
-    chat.updatedAt = new Date().toISOString();
-    return chat;
-  });
-  if (!updated) return res.status(404).json({ error: "Chat not found." });
-  if (updated === "MESSAGE_NOT_FOUND") return res.status(404).json({ error: "Message not found." });
-  res.json({ chat: updated });
-});
-
-// Shared SSE streaming helper for both normal turns and Regenerate
-async function streamGeminiTurn({
-  req,
-  res,
-  chatId,
-  ai,
-  chatSnapshot,
-  priorMessages,
-  content,
-  timeZone,
-  mode,
-}) {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
@@ -874,48 +648,33 @@ async function streamGeminiTurn({
     }
   });
 
-  writeSse(res, "meta", {
-    chatId,
-    title: chatSnapshot.title,
-    model: chatSnapshot.model,
-    userMessage: chatSnapshot.userMessage,
-  });
+  writeSse(res, "meta", { model, mode });
 
   let assistantText = "";
-  let newInteractionId = null;
   let usage = null;
 
-  async function runStream(usePreviousId) {
-    const modelMeta = ALLOWED_MODELS.get(chatSnapshot.model);
-    const dynamicInstruction = buildSystemInstruction(timeZone, new Date(), mode);
+  try {
     const params = {
-      model: chatSnapshot.model,
-      input: usePreviousId ? content : formatFallbackContext(priorMessages, content),
+      model,
+      store: false,
+      input: promptInput,
       system_instruction: dynamicInstruction,
       stream: true,
     };
     if (modelMeta?.thinkingLevel) {
       params.generation_config = { thinking_level: modelMeta.thinkingLevel };
     }
-    if (usePreviousId && chatSnapshot.lastInteractionId) {
-      params.previous_interaction_id = chatSnapshot.lastInteractionId;
-    }
 
     const stream = await ai.interactions.create(params);
     for await (const event of stream) {
       if (clientClosed) break;
 
-      if (event.event_type === "interaction.created" && event.interaction?.id) {
-        newInteractionId = event.interaction.id;
-      } else if (event.event_type === "step.delta") {
+      if (event.event_type === "step.delta") {
         if (event.delta?.type === "text" && typeof event.delta.text === "string") {
           assistantText += event.delta.text;
           writeSse(res, "delta", { text: event.delta.text });
         }
       } else if (event.event_type === "interaction.completed") {
-        if (event.interaction?.id) {
-          newInteractionId = event.interaction.id;
-        }
         if (event.interaction?.usage) {
           usage = event.interaction.usage;
         }
@@ -925,51 +684,11 @@ async function streamGeminiTurn({
         throw errObj;
       }
     }
-  }
-
-  try {
-    try {
-      await runStream(Boolean(chatSnapshot.lastInteractionId));
-    } catch (firstErr) {
-      const msg = String(firstErr?.message || "");
-      const expiredInteraction =
-        Boolean(chatSnapshot.lastInteractionId) &&
-        assistantText.length === 0 &&
-        (firstErr?.status === 404 || /interaction.*not found|previous_interaction_id|expired/i.test(msg));
-
-      if (expiredInteraction) {
-        await runStream(false);
-      } else {
-        throw firstErr;
-      }
-    }
-
-    const now = new Date().toISOString();
-    const assistantMessage = {
-      id: crypto.randomUUID(),
-      role: "assistant",
-      content: assistantText || (clientClosed ? "" : "I didn't generate a response. Please try again."),
-      model: chatSnapshot.model,
-      usage,
-      createdAt: now,
-    };
-
-    if (assistantMessage.content) {
-      await mutateStore((store) => {
-        const chat = store.chats.find((c) => c.id === chatId);
-        if (!chat) return;
-        chat.messages.push(assistantMessage);
-        if (newInteractionId) {
-          chat.lastInteractionId = newInteractionId;
-        }
-        chat.updatedAt = now;
-      });
-    }
 
     writeSse(res, "done", {
-      chatId,
-      title: chatSnapshot.title,
-      assistantMessage,
+      model,
+      content: assistantText || (clientClosed ? "" : "I didn't generate a response. Please try again."),
+      usage,
       aborted: clientClosed,
     });
   } catch (err) {
@@ -985,173 +704,13 @@ async function streamGeminiTurn({
       res.end();
     }
   }
-}
-
-// Regenerate the last assistant response via SSE
-app.post("/api/chats/:id/regenerate", chatStreamLimiter, async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-
-  let ai;
-  try {
-    ai = getGeminiClient();
-  } catch (err) {
-    const info = classifyGeminiError(err);
-    return res.status(info.status).json({ error: info.message, code: info.code });
-  }
-
-  const requestedModel = req.body?.model;
-  let chatSnapshot;
-  let priorMessages;
-
-  try {
-    const result = await mutateStore((store) => {
-      const chat = store.chats.find((c) => c.id === id);
-      if (!chat) return null;
-      if (chat.messages.length > 0 && chat.messages[chat.messages.length - 1].role === "assistant") {
-        chat.messages.pop();
-      }
-      const lastUser = chat.messages[chat.messages.length - 1];
-      if (!lastUser || lastUser.role !== "user") {
-        return "NO_USER_MESSAGE";
-      }
-      if (ALLOWED_MODELS.has(requestedModel)) {
-        chat.model = requestedModel;
-      }
-      chat.lastInteractionId = null;
-      priorMessages = chat.messages.slice(0, -1);
-      return {
-        model: chat.model || DEFAULT_MODEL,
-        title: chat.title,
-        lastInteractionId: null,
-        userMessage: lastUser,
-      };
-    });
-    if (!result) return res.status(404).json({ error: "Chat not found." });
-    if (result === "NO_USER_MESSAGE") {
-      return res.status(400).json({ error: "No user message found to regenerate." });
-    }
-    chatSnapshot = result;
-  } catch {
-    return res.status(500).json({ error: "Failed to prepare regeneration." });
-  }
-
-  await streamGeminiTurn({
-    req,
-    res,
-    chatId: id,
-    ai,
-    chatSnapshot,
-    priorMessages,
-    content: chatSnapshot.userMessage.content,
-    timeZone: req.body?.timezone,
-    mode: req.body?.mode,
-  });
 });
 
-// Real-time SSE streaming chat endpoint
-app.post("/api/chats/:id/messages", chatStreamLimiter, async (req, res) => {
-  const { id } = req.params;
-  if (!CHAT_ID_PATTERN.test(id)) {
-    return res.status(400).json({ error: "Invalid chat ID." });
-  }
-
-  const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
-  if (!content) {
-    return res.status(400).json({ error: "Message content cannot be empty." });
-  }
-  if (content.length > MAX_MESSAGE_LENGTH) {
-    return res.status(400).json({
-      error: `Message is too long (maximum ${MAX_MESSAGE_LENGTH} characters).`,
-    });
-  }
-
-  const requestedModel = req.body?.model;
-  const retryMessageId =
-    typeof req.body?.retryMessageId === "string" && CHAT_ID_PATTERN.test(req.body.retryMessageId)
-      ? req.body.retryMessageId
-      : null;
-
-  // Validate Gemini API key before opening SSE stream
-  let ai;
-  try {
-    ai = getGeminiClient();
-  } catch (err) {
-    const info = classifyGeminiError(err);
-    return res.status(info.status).json({ error: info.message, code: info.code });
-  }
-
-  // Load chat and append user message (or reuse on retry to prevent duplicates)
-  let chatSnapshot;
-  let priorMessages;
-  let isFirstMessage = false;
-  try {
-    const result = await mutateStore((store) => {
-      const chat = store.chats.find((c) => c.id === id);
-      if (!chat) return null;
-      if (ALLOWED_MODELS.has(requestedModel)) {
-        chat.model = requestedModel;
-      }
-
-      const lastMsg = chat.messages[chat.messages.length - 1];
-      const isRetryOfLastUser =
-        Boolean(retryMessageId) &&
-        lastMsg &&
-        lastMsg.role === "user" &&
-        lastMsg.id === retryMessageId;
-
-      let userMessage;
-      if (isRetryOfLastUser) {
-        priorMessages = chat.messages.slice(0, -1);
-        userMessage = lastMsg;
-        isFirstMessage = priorMessages.length === 0;
-      } else {
-        priorMessages = [...chat.messages];
-        isFirstMessage = chat.messages.length === 0;
-        if (isFirstMessage) {
-          chat.title = buildTitleFromMessage(content);
-        }
-        userMessage = {
-          id: crypto.randomUUID(),
-          role: "user",
-          content,
-          createdAt: new Date().toISOString(),
-        };
-        chat.messages.push(userMessage);
-        chat.updatedAt = userMessage.createdAt;
-      }
-
-      return {
-        model: chat.model || DEFAULT_MODEL,
-        title: chat.title,
-        lastInteractionId: chat.lastInteractionId || null,
-        userMessage,
-      };
-    });
-    if (!result) {
-      return res.status(404).json({ error: "Chat not found." });
-    }
-    chatSnapshot = result;
-  } catch {
-    return res.status(500).json({ error: "Failed to save your message." });
-  }
-
-  await streamGeminiTurn({
-    req,
-    res,
-    chatId: id,
-    ai,
-    chatSnapshot,
-    priorMessages,
-    content,
-    timeZone: req.body?.timezone,
-    mode: req.body?.mode,
-  });
+// Explicitly block any legacy shared /api/chats endpoints
+app.use("/api/chats", (_req, res) => {
+  res.status(404).json({ error: "Not found. Chat history is stored privately in each visitor's browser." });
 });
 
-// Fallback for SPA navigation
 app.use((req, res, next) => {
   if (req.method === "GET" && !req.path.startsWith("/api/")) {
     return res.sendFile(path.join(__dirname, "public", "index.html"));
@@ -1173,14 +732,14 @@ app.use((err, req, res, _next) => {
 const server = app.listen(PORT, HOST, () => {
   console.log(`MyFirstAIChatbot 2.0 running at http://${HOST}:${PORT}`);
   console.log(`Environment: ${isProduction ? "production" : "development"}`);
+  console.log(`Storage mode: client-local (strict per-browser isolation)`);
   console.log(`Default model: ${DEFAULT_MODEL}`);
   console.log(`GEMINI_API_KEY configured: ${hasApiKey() ? "YES" : "NO"}`);
 });
 
 function gracefulShutdown(signal) {
   console.log(`Received ${signal}; shutting down cleanly...`);
-  server.close(async () => {
-    await storeQueue.catch(() => {});
+  server.close(() => {
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 8000).unref();

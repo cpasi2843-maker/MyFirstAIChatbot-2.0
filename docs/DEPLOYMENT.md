@@ -5,8 +5,8 @@
 MyFirstAIChatbot 2.0 uses a persistent **Node.js + Express** backend that provides:
 - Real-time **Server-Sent Events (SSE)** streaming
 - Server-only **`GEMINI_API_KEY`** protection
-- Audio uploads (`POST /api/transcribe` via `gemini-transcribe-1`)
-- File-based chat persistence (`data/chats.json` / configurable `DATA_DIR`)
+- **Audio uploads (`POST /api/transcribe` via `gemini-transcribe-1`)**
+- **Strict per-browser chat isolation** (conversations are stored privately in each visitor's browser `localStorage`; the server is strictly stateless and stores zero visitor chats)
 
 Because of SSE streaming, audio transcription latency, and server-side secrets, a **long-running Node.js Web Service** (such as **Render** or **Railway**) fits much better than static-only hosting.
 
@@ -75,8 +75,7 @@ Once external testers approve staging and all reported issues are resolved:
 
 ## 4. Known Limitations
 
-- **No user accounts / multi-user isolation:** The app intentionally has no authentication, so anyone with the staging/production URL shares the same server-side `data/chats.json` chat list. For private external testing, keep the staging URL unlisted or use platform access controls (e.g., Render/Cloudflare Access) until per-user accounts or client-side storage are added.
-- **Ephemeral filesystem on free tiers:** Free cloud containers reset `data/chats.json` on redeploy/sleep unless `DATA_DIR` points to a mounted persistent disk.
+- **Per-browser storage (no cross-device sync):** Conversations live privately in each visitor's own browser `localStorage` (`myfirstaichatbot.chats.v1`). Clearing browser data deletes them, and switching devices shows a fresh empty history (no shared global history, zero cross-visitor leaks).
 - **Web Speech TTS browser differences:** Voice output (`speechSynthesis`) voice quality and Hindi/English voice availability depend on the visitor's OS/browser.
 - **Mic recording size limit:** Audio uploads for `/api/transcribe` are capped at `120s` / `14 MB` base64.
 - **In-memory rate limiting:** Resets when the server restarts; sufficient for single-instance staging/small deployments.
