@@ -1,0 +1,23 @@
+{
+  "name": "myfirstaichatbot-2.0",
+  "version": "2.0.0",
+  "description": "MyFirstAIChatbot 2.0 — Real-time AI chatbot powered by Node.js, Express, and Google's Gemini API.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:win": "node --use-system-ca server.js",
+    "dev": "node --watch server.js",
+    "dev:win": "node --use-system-ca --watch server.js",
+    "check": "node --check server.js && node --check public/app.js && node --check scripts/verify-gemini.js",
+    "verify-api": "node scripts/verify-gemini.js",
+    "verify-api:win": "node --use-system-ca scripts/verify-gemini.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "express": "^5.1.0"
+  }
+}

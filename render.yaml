@@ -1,0 +1,31 @@
+# Render Blueprint for MyFirstAIChatbot 2.0
+# Platform choice: Long-running Node.js Web Service supports SSE streaming,
+# Express routing, /api/transcribe audio uploads, and optional persistent disk.
+# NOTE: Production is intentionally NOT auto-deployed here — create a separate
+# production service only after staging verification is complete and approved.
+
+services:
+  - type: web
+    name: myfirstaichatbot-staging
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DEFAULT_TIMEZONE
+        value: Asia/Kolkata
+      - key: GEMINI_MODEL
+        value: gemini-helium
+      - key: GEMINI_API_KEY
+        sync: false # Set securely in Render Dashboard -> Environment
+      # Optional: if using a paid plan with a Render Persistent Disk mounted at /var/data
+      # - key: DATA_DIR
+      #   value: /var/data

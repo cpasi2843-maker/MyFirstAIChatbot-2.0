@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="aurora">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#060a14" />
+  <title>MyFirstAIChatbot 2.0</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Ambient Aurora Lighting & Fine Grain Texture (pure CSS/SVG, zero external deps) -->
+  <div class="ambient-layer" aria-hidden="true">
+    <div class="aurora-orb aurora-orb-1"></div>
+    <div class="aurora-orb aurora-orb-2"></div>
+    <div class="aurora-orb aurora-orb-3"></div>
+    <div class="grain-overlay"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Mobile backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Chat history">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2L14.5 8.5L21 11L14.5 13.5L12 20L9.5 13.5L3 11L9.5 8.5L12 2Z" fill="url(#brand-grad)" />
+              <circle cx="19" cy="5" r="1.4" fill="#fbbf24" opacity="0.85" />
+              <defs>
+                <linearGradient id="brand-grad" x1="3" y1="2" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#22d3ee" />
+                  <stop offset="0.55" stop-color="#a78bfa" />
+                  <stop offset="1" stop-color="#67e8f9" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">MyFirstAIChatbot</span>
+            <span class="brand-version">2.0</span>
+          </div>
+        </div>
+        <button id="collapse-sidebar-btn" class="icon-btn desktop-only" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="M9 4v16" />
+          </svg>
+        </button>
+        <button id="close-sidebar-btn" class="icon-btn mobile-only" type="button" aria-label="Close sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <button id="new-chat-btn" class="new-chat-btn" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        <span>New Chat</span>
+        <kbd class="kbd-hint">Ctrl+Shift+O</kbd>
+      </button>
+
+      <div class="search-wrap">
+        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M20 20l-3.5-3.5" />
+        </svg>
+        <input id="history-search" class="history-search" type="search" placeholder="Search chats... (Ctrl+K)" aria-label="Search chat history" autocomplete="off" />
+      </div>
+
+      <nav id="chat-list" class="chat-list" aria-label="Saved conversations"></nav>
+
+      <div class="sidebar-footer">
+        <!-- Theme Switcher -->
+        <div class="theme-switcher" role="group" aria-label="Visual theme">
+          <button id="theme-aurora-btn" class="theme-chip active" type="button" data-theme-choice="aurora" aria-pressed="true">
+            <span class="theme-swatch theme-swatch-aurora" aria-hidden="true"></span>
+            <span>Aurora</span>
+          </button>
+          <button id="theme-obsidian-btn" class="theme-chip" type="button" data-theme-choice="obsidian" aria-pressed="false">
+            <span class="theme-swatch theme-swatch-obsidian" aria-hidden="true"></span>
+            <span>Obsidian</span>
+          </button>
+        </div>
+
+        <!-- TTS Voice Settings -->
+        <div id="voice-settings" class="voice-settings" hidden>
+          <div class="voice-settings-row">
+            <label class="voice-label" for="voice-select">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 010 7.07" />
+                <path d="M19.07 4.93a10 10 0 010 14.14" />
+              </svg>
+              <span>Voice</span>
+            </label>
+            <select id="voice-lang-filter" class="voice-lang-filter" aria-label="Filter voices by language" title="Filter TTS voices">
+              <option value="all">All</option>
+              <option value="en">EN</option>
+              <option value="hi">HI</option>
+            </select>
+          </div>
+          <select id="voice-select" class="voice-select" aria-label="Select text-to-speech voice"></select>
+        </div>
+
+        <button id="clear-all-btn" class="clear-all-btn" type="button" hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+          </svg>
+          <span>Clear all history</span>
+        </button>
+
+        <div id="api-status" class="api-status" title="Gemini API status">
+          <span id="status-dot" class="status-dot status-checking"></span>
+          <span id="status-label" class="status-label">Checking API...</span>
+          <button id="test-api-btn" class="test-api-btn" type="button" title="Test live Gemini API connection">Test</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main area -->
+    <main class="main-panel">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="open-sidebar-btn" class="icon-btn mobile-only" type="button" aria-label="Open chat history">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+          <button id="expand-sidebar-btn" class="icon-btn expand-sidebar-btn" type="button" aria-label="Expand sidebar" title="Show sidebar" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <path d="M9 4v16" />
+            </svg>
+          </button>
+          <h1 id="chat-title" class="chat-title">New Chat</h1>
+        </div>
+        <div class="topbar-right">
+          <div class="export-menu-wrap" id="export-menu-wrap" hidden>
+            <button id="export-btn" class="icon-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Export conversation" title="Export chat">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+              </svg>
+            </button>
+            <div id="export-popover" class="export-popover" role="menu" aria-label="Export options" hidden>
+              <button class="export-option" type="button" role="menuitem" data-export-format="md">Export as Markdown (.md)</button>
+              <button class="export-option" type="button" role="menuitem" data-export-format="json">Export as JSON (.json)</button>
+            </div>
+          </div>
+
+          <div class="model-picker" id="model-picker">
+            <button id="model-picker-btn" class="model-picker-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Select Gemini model">
+              <span class="model-dot" aria-hidden="true"></span>
+              <span id="model-picker-label" class="model-picker-label">Helium</span>
+              <span id="model-picker-badge" class="model-pill-badge">Default</span>
+              <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+            <div id="model-popover" class="model-popover" role="listbox" aria-label="Available Gemini models" hidden></div>
+          </div>
+
+          <button id="topbar-new-chat-btn" class="icon-btn desktop-hidden" type="button" aria-label="New chat" title="New Chat">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- API Key Missing Warning Banner -->
+      <div id="config-banner" class="config-banner" role="alert" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 9v4M12 17h.01" />
+          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+        </svg>
+        <div class="config-banner-text">
+          <strong>GEMINI_API_KEY not detected.</strong>
+          Set the <code>GEMINI_API_KEY</code> environment secret and restart the server to enable live Gemini responses.
+        </div>
+      </div>
+
+      <!-- Messages -->
+      <section id="messages-container" class="messages-container" aria-live="polite">
+        <div id="messages-inner" class="messages-inner">
+          <div id="welcome-screen" class="welcome-screen">
+            <div class="digital-clock-card" aria-label="Current local date and time">
+              <div class="clock-time-row">
+                <span id="clock-hm" class="clock-hm">--:--</span>
+                <span class="clock-side">
+                  <span id="clock-sec" class="clock-sec">00</span>
+                  <span id="clock-ampm" class="clock-ampm">--</span>
+                </span>
+              </div>
+              <div class="clock-divider" aria-hidden="true"></div>
+              <div class="clock-date-row">
+                <span id="clock-weekday" class="clock-weekday">---</span>
+                <span class="clock-sep" aria-hidden="true">•</span>
+                <span id="clock-date" class="clock-date">Loading date...</span>
+                <span id="clock-tz" class="clock-tz">IST</span>
+              </div>
+            </div>
+
+            <h2 id="welcome-heading" class="welcome-heading">
+              <span id="welcome-heading-text">Welcome, bhai!</span>
+              <span class="hero-3d-wrap" aria-hidden="true">
+                <img src="/assets/cool-3d.jpg" alt="" width="62" height="62" decoding="async" class="hero-3d-badge" />
+              </span>
+            </h2>
+            <p class="welcome-sub">
+              Your AI buddy is here. Ask anything, let's figure it out together!
+            </p>
+
+            <!-- Custom AI Personality Modes -->
+            <div id="mode-bar" class="mode-bar" role="radiogroup" aria-label="AI personality mode"></div>
+
+            <div class="starter-grid">
+              <button class="starter-card" type="button" data-prompt="Explain how async/await works in JavaScript with a clean code example.">
+                <span class="starter-accent starter-cyan" aria-hidden="true">01</span>
+                <span class="starter-title">Crack async/await</span>
+                <span class="starter-desc">Quick JS promises breakdown with a clean example</span>
+              </button>
+              <button class="starter-card" type="button" data-prompt="Give me 5 creative project ideas I can build this weekend with Node.js and Express.">
+                <span class="starter-accent starter-lavender" aria-hidden="true">02</span>
+                <span class="starter-title">Weekend build ideas</span>
+                <span class="starter-desc">5 fun Node.js + Express projects to ship fast</span>
+              </button>
+              <button class="starter-card" type="button" data-prompt="Help me write a concise, professional email following up on a project deadline.">
+                <span class="starter-accent starter-amber" aria-hidden="true">03</span>
+                <span class="starter-title">Write a crisp follow-up</span>
+                <span class="starter-desc">Polite project check-in email, ready to send</span>
+              </button>
+              <button class="starter-card" type="button" data-prompt="Compare SQL vs NoSQL databases and explain when to choose each one.">
+                <span class="starter-accent starter-cyan" aria-hidden="true">04</span>
+                <span class="starter-title">SQL vs NoSQL, simple</span>
+                <span class="starter-desc">When to pick which DB without the jargon</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Inline Error Banner (restrained amber warning, not harsh red) -->
+      <div id="error-banner" class="error-banner" role="alert" hidden>
+        <span id="error-banner-text"></span>
+        <div class="error-banner-actions">
+          <button id="retry-btn" class="retry-btn" type="button" hidden>Retry</button>
+          <button id="dismiss-error-btn" class="icon-btn-sm" type="button" aria-label="Dismiss error">&times;</button>
+        </div>
+      </div>
+
+      <!-- Floating scroll-to-bottom button -->
+      <button id="scroll-bottom-btn" class="scroll-bottom-btn" type="button" aria-label="Scroll to bottom" title="Scroll to bottom" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M6 13l6 6 6-6" />
+        </svg>
+      </button>
+
+      <!-- Composer -->
+      <footer class="composer-wrap">
+        <!-- Aurora Cyan + Lavender Live Voice Status & Audio Waveform -->
+        <div id="voice-input-status" class="voice-input-status" role="status" aria-live="polite" hidden>
+          <div id="voice-waveform" class="voice-waveform" aria-hidden="true">
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+          </div>
+          <span id="voice-status-text" class="voice-status-text">Listening...</span>
+          <button id="cancel-rec-btn" class="cancel-rec-btn" type="button" aria-label="Cancel voice recording">Cancel</button>
+          <button id="stop-rec-btn" class="stop-rec-btn" type="button" aria-label="Finish and transcribe recording">Done</button>
+        </div>
+
+        <form id="chat-form" class="composer" novalidate>
+          <textarea
+            id="message-input"
+            class="message-input"
+            rows="1"
+            maxlength="16000"
+            placeholder="Haan bhai, poochho... kya jaan'na hai?"
+            aria-label="Message input"
+          ></textarea>
+          <div class="composer-actions">
+            <label class="sr-only" for="stt-lang-select">Voice input language</label>
+            <select id="stt-lang-select" class="stt-lang-select" title="Voice input language" aria-label="Voice input language">
+              <option value="en-IN">EN</option>
+              <option value="hi-IN">HI</option>
+              <option value="hinglish">Hinglish</option>
+            </select>
+            <div class="mic-wrap">
+              <span class="mic-halo" aria-hidden="true"></span>
+              <button id="mic-btn" class="mic-btn" type="button" aria-label="Start voice input" aria-pressed="false" title="Ask using voice">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="12" rx="3" />
+                  <path d="M5 11a7 7 0 0014 0M12 18v3M8 21h8" />
+                </svg>
+              </button>
+            </div>
+            <button id="stop-btn" class="stop-btn" type="button" aria-label="Stop generating" hidden>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </svg>
+              <span>Stop</span>
+            </button>
+            <button id="send-btn" class="send-btn" type="submit" aria-label="Send message" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14M13 5l7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+        </form>
+        <p class="composer-note">
+          MyFirstAIChatbot 2.0 • Powered by Google Gemini • Streaming in real time
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" hidden>
+    <div class="modal-card">
+      <h2 id="confirm-modal-title" class="modal-title">Delete conversation?</h2>
+      <p id="confirm-modal-desc" class="modal-desc">This will permanently delete this chat from your history.</p>
+      <div class="modal-actions">
+        <button id="confirm-cancel-btn" class="modal-btn modal-btn-secondary" type="button">Cancel</button>
+        <button id="confirm-delete-btn" class="modal-btn modal-btn-danger" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
