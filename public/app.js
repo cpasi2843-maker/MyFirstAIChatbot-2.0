@@ -38,16 +38,16 @@ const state = {
   activeMessages: [],
   models: [
     {
-      id: "gemini-helium",
-      label: "Gemini Helium",
-      shortLabel: "Helium",
-      description: "Balanced default for everyday chat & coding",
-      speedHint: "Balanced",
+      id: "gemini-3.5-flash-lite",
+      label: "Gemini 3.5 Flash-Lite",
+      shortLabel: "Flash-Lite",
+      description: "Fastest responses for quick questions",
+      speedHint: "~4s",
       badge: "Default",
     },
   ],
-  defaultModel: "gemini-helium",
-  selectedModel: "gemini-helium",
+  defaultModel: "gemini-3.5-flash-lite",
+  selectedModel: "gemini-3.5-flash-lite",
   modes: [
     { id: "buddy", label: "Buddy", icon: "✨", description: "Warm, friendly, easy-going AI companion" },
     { id: "architect", label: "Architect", icon: "⌘", description: "Precision engineering & crisp technical depth" },
@@ -599,11 +599,6 @@ function renderModelPopover() {
       <span class="model-option-check" aria-hidden="true">${selected ? CHECK_ICON_SVG : ""}</span>`;
     option.addEventListener("click", () => {
       state.selectedModel = m.id;
-      try {
-        localStorage.setItem(DEFAULT_MODEL_STORAGE_KEY, m.id);
-      } catch {
-        // ignore storage errors
-      }
       updateModelPickerUI();
       closeModelPopover();
     });
@@ -2076,7 +2071,7 @@ async function fetchHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     state.apiKeyConfigured = Boolean(data.apiKeyConfigured);
-    state.defaultModel = data.defaultModel || "gemini-helium";
+    state.defaultModel = data.defaultModel || "gemini-3.5-flash-lite";
 
   if (Array.isArray(data.modes) && data.modes.length > 0) {
       state.modes = data.modes;
@@ -2097,14 +2092,14 @@ async function fetchHealth() {
       state.models = data.models;
     }
 
-    let savedDefault = null;
+    // Always default to backend default (Flash-Lite) on refresh / fresh session;
+    // selecting a saved conversation via ?chat=<id> still restores that chat's model.
     try {
-      savedDefault = localStorage.getItem(DEFAULT_MODEL_STORAGE_KEY);
+      localStorage.removeItem(DEFAULT_MODEL_STORAGE_KEY);
     } catch {
-      savedDefault = null;
+      // ignore storage errors
     }
-    const validSaved = savedDefault && state.models.some((m) => m.id === savedDefault);
-    state.selectedModel = validSaved ? savedDefault : state.defaultModel;
+    state.selectedModel = state.defaultModel;
     updateModelPickerUI();
 
     if (state.apiKeyConfigured) {
@@ -2134,6 +2129,10 @@ async function loadChats() {
 async function createNewChat({ silent = false } = {}) {
   if (state.isStreaming) stopGeneration();
   hideError();
+  if (!silent) {
+    state.selectedModel = state.defaultModel;
+    updateModelPickerUI();
+  }
   const now = new Date().toISOString();
   const chat = {
     id: generateLocalId(),
@@ -2170,6 +2169,8 @@ function startFreshView() {
   state.activeMessages = [];
   state.editingChatId = null;
   state.editingMessageId = null;
+  state.selectedModel = state.defaultModel;
+  updateModelPickerUI();
   syncActiveChatUrl(null);
   els.chatTitle.textContent = "New Chat";
   renderMessages();

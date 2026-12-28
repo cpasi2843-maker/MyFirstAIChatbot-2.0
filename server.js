@@ -12,22 +12,22 @@ const HOST = process.env.HOST || (isProduction ? "0.0.0.0" : "127.0.0.1");
 
 const MODEL_CATALOG = [
   {
-    id: "gemini-helium",
-    label: "Gemini Helium",
-    shortLabel: "Helium",
-    description: "Balanced default for everyday chat & coding",
-    speedHint: "Balanced",
-    badge: "Default",
-    thinkingLevel: "low",
-  },
-  {
     id: "gemini-3.5-flash-lite",
     label: "Gemini 3.5 Flash-Lite",
     shortLabel: "Flash-Lite",
     description: "Fastest responses for quick questions",
     speedHint: "~4s",
-    badge: "Fast",
+    badge: "Default",
     thinkingLevel: null,
+  },
+  {
+    id: "gemini-helium",
+    label: "Gemini Helium",
+    shortLabel: "Helium",
+    description: "Balanced model for everyday chat & coding",
+    speedHint: "Balanced",
+    badge: "Balanced",
+    thinkingLevel: "low",
   },
   {
     id: "gemini-4-neon",
@@ -52,7 +52,7 @@ const MODEL_CATALOG = [
 const ALLOWED_MODELS = new Map(MODEL_CATALOG.map((m) => [m.id, m]));
 const DEFAULT_MODEL = ALLOWED_MODELS.has(process.env.GEMINI_MODEL)
   ? process.env.GEMINI_MODEL
-  : "gemini-helium";
+  : "gemini-3.5-flash-lite";
 
 const DEFAULT_TIMEZONE = process.env.DEFAULT_TIMEZONE || "Asia/Kolkata";
 
@@ -539,10 +539,10 @@ app.use(
 );
 app.use(
   express.static(path.join(__dirname, "public"), {
-    maxAge: isProduction ? "1h" : 0,
+    maxAge: 0,
     etag: true,
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html")) {
+      if (filePath.endsWith(".html") || filePath.endsWith(".js") || filePath.endsWith(".css")) {
         res.setHeader("Cache-Control", "no-cache");
       }
     },

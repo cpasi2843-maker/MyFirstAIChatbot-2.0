@@ -23,7 +23,7 @@ services:
       - key: DEFAULT_TIMEZONE
         value: Asia/Kolkata
       - key: GEMINI_MODEL
-        value: gemini-helium
+        value: gemini-3.5-flash-lite
       - key: GEMINI_API_KEY
         sync: false # Set securely in Render Dashboard -> Environment
       # Optional: if using a paid plan with a Render Persistent Disk mounted at /var/data
